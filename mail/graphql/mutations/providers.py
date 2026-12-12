@@ -9,6 +9,7 @@ import strawberry
 from django.db import IntegrityError, transaction
 from kante.errors import ValidationError
 from kante.types import Info
+from koherent.trash import trash
 from pydantic import BaseModel
 from pydantic import ValidationError as SettingsError
 
@@ -380,7 +381,7 @@ def update_provider(info: Info, input: UpdateProviderInput) -> types.MailProvide
 
 @translated
 def delete_provider(info: Info, id: strawberry.ID) -> strawberry.ID:
-    """Remove a provider and its stored secret; returns its id. Refused while mailboxes go through it (disable it instead)."""
+    """Trash a provider; its stored secret goes at its purge. Refused while mailboxes go through it (disable it instead)."""
     provider = get_or_404(models.MailProvider, info, id)
     with transaction.atomic():
         count = _mailboxes(provider)
@@ -388,5 +389,5 @@ def delete_provider(info: Info, id: strawberry.ID) -> strawberry.ID:
             raise ValidationError(
                 f"{count} mailbox(es) still go through this provider: unlink them first, or disable the provider instead."
             )
-        provider.delete()
+        trash(provider)
     return id

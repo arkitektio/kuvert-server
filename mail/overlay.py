@@ -102,6 +102,7 @@ def materialize(messages: Iterable[models.Message]) -> list[models.Message]:
         account_id__in=account_ids,
         message_key__in=keys,
         category__sync=models.CategorySync.LOCAL,
+        category__trash__isnull=True,
     ).values_list("account_id", "message_key", "category_id"):
         assigned[(account_id, key)].add(category_id)
 

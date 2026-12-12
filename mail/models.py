@@ -23,7 +23,9 @@ from django.contrib.postgres.fields import ArrayField
 from django.contrib.postgres.indexes import GinIndex
 from django.db import models
 from django.db.models.functions import Lower
+from koherent.archive import Archivable
 from koherent.fields import ProvenanceField
+from koherent.trash import Trashable, UniqueLive
 
 from embeddings import engine
 from embeddings.models import EmbeddedDescriptionMixin, embedding_indexes
@@ -233,7 +235,7 @@ class OAuthLinkStatus(models.TextChoices):
     CANCELLED = "CANCELLED", "The user dropped the login before it was finished"
 
 
-class MailProvider(Described):
+class MailProvider(Trashable, Described):
     """A provider an organization's admin set up: one kind, its settings and credentials, and what is switched on.
 
     Every mailbox is linked through one. A Gmail or Microsoft provider is one OAuth client (its
@@ -290,11 +292,9 @@ class MailProvider(Described):
     )
     provenance = ProvenanceField(excluded_fields=["secret"])
 
-    class Meta:
+    class Meta(Trashable.Meta):
         constraints = [
-            models.UniqueConstraint(
-                fields=["organization", "name"], name="mail_provider_org_name"
-            ),
+            UniqueLive("organization", "name", name="mail_provider_org_name"),
         ]
         indexes = [
             GinIndex(
@@ -308,8 +308,11 @@ class MailProvider(Described):
         return f"{self.name} [{self.kind}]"
 
 
-class MailAccount(models.Model):
+class MailAccount(Archivable, models.Model):
     """One linked mailbox: where it lives, how to log in, and how far it is synced.
+
+    A mailbox no longer used is retired (archived): read-only, out of lists, never synced or
+    pushed, its stored mail kept, until it is reinstated.
 
     ``secret`` holds the password (PASSWORD) or the refresh token (XOAUTH2), and
     ``access_token`` the current OAuth access token -- both Fernet-encrypted
@@ -518,7 +521,7 @@ class MailAccount(models.Model):
         ]
     )
 
-    class Meta:
+    class Meta(Archivable.Meta):
         constraints = [
             models.UniqueConstraint(
                 fields=["organization", "creator", "email_address", "protocol"],
@@ -1016,7 +1019,7 @@ class LocalPin(models.Model):
         ]
 
 
-class Category(models.Model):
+class Category(Trashable, models.Model):
     """A category of a mailbox, shared by everyone who sees the mailbox.
 
     A KEYWORD category *is* its keyword: a message is in it when the keyword is among its flags,
@@ -1047,19 +1050,25 @@ class Category(models.Model):
         max_length=100,
         help_text="The IMAP keyword (e.g. $Invoices) a KEYWORD category is kept as.",
     )
+    purge_removes_keywords = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text="Asked when it was trashed: its purge strips the keyword from the messages (unless a live category holds it by then).",
+    )
     created_at = models.DateTimeField(
         auto_now_add=True, help_text="When the category was created."
     )
     provenance = ProvenanceField()
 
-    class Meta:
+    class Meta(Trashable.Meta):
         ordering = ["name", "id"]
         constraints = [
+            UniqueLive("account", "name", name="mail_cat_account_name"),
             models.UniqueConstraint(
-                fields=["account", "name"], name="mail_cat_account_name"
-            ),
-            models.UniqueConstraint(
-                models.F("account"), Lower("keyword"), name="mail_cat_account_keyword"
+                models.F("account"),
+                Lower("keyword"),
+                condition=models.Q(trash__isnull=True),
+                name="mail_cat_account_keyword",
             ),
         ]
 
@@ -1327,7 +1336,7 @@ class OAuthLink(models.Model):
     )
 
 
-class TaskList(models.Model):
+class TaskList(Trashable, models.Model):
     """A member's list of tasks (an Inbox "bundle" or project). Personal: only its owner sees it."""
 
     organization = models.ForeignKey(
@@ -1357,11 +1366,11 @@ class TaskList(models.Model):
     )
     provenance = ProvenanceField()
 
-    class Meta:
+    class Meta(Trashable.Meta):
         ordering = ["position", "id"]
 
 
-class Task(models.Model):
+class Task(Trashable, models.Model):
     """Something to do, made of mail threads (from any mailbox its owner can see). Personal: only its owner sees it."""
 
     organization = models.ForeignKey(
@@ -1431,12 +1440,12 @@ class Task(models.Model):
     )
     provenance = ProvenanceField(excluded_fields=["updated_at"])
 
-    class Meta:
+    class Meta(Trashable.Meta):
         ordering = ["-pinned", "position", "id"]
         constraints = [
             models.UniqueConstraint(
                 fields=["organization", "owner", "external_key"],
-                condition=models.Q(external_key__isnull=False),
+                condition=models.Q(external_key__isnull=False, trash__isnull=True),
                 name="mail_task_external_key",
             ),
         ]

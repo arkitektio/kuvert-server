@@ -215,6 +215,21 @@ Categories belong to a mailbox and are shared by everyone who sees it
 - **Switching** between LOCAL and KEYWORD keeps the members. `removeKeywords` also takes the
   keyword off the server.
 
+## Trash and retired mailboxes
+
+- **Trash.** `deleteCategory`, `deleteTaskList`, `deleteTask` and `deleteProvider` move the row to
+  the trash. `trash` lists what the caller may restore, `restoreTrash` brings it back, and
+  `purgeTrash` (admins) or the `purge_trash` job deletes it for good. Mail is never trashed:
+  messages have their undo window and the server's Trash.
+  - A trashed category leaves its messages here at once. The server is touched only at the purge:
+    a KEYWORD category's keyword comes off the messages then, if `removeKeywords` was asked.
+  - A task on a trashed list shows on no list until the list is restored.
+- **Retiring** (`retireMailAccount`, `reinstateMailAccount`; owner only) parks a mailbox you no
+  longer use. It is not the mail Archive folder. A retired mailbox is read-only, is never synced or
+  pushed, and is left out of `mailAccounts` (unless `filters: {retired: true}`). Its mail is left
+  out of `messages` and `threads` unless their filters name it, a folder or a conversation. Its stored raw messages
+  and attachments move to the archive tier until it is reinstated.
+
 ## Limitations
 
 - **Latency.** Other mail clients see a change only after its undo window and the next push (at

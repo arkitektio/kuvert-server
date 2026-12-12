@@ -255,6 +255,16 @@ contract = Contract(
             ("restore_descriptors",),
             "Store the descriptors of every provider, message, conversation and sent mail that misses one (--all: of every row)",
         ),
+        "purge_trash": Job(
+            ("purge_trash",),
+            "Delete for good what has been in the trash longer than its retention",
+            schedule="daily 02:30",
+        ),
+        "apply_tiers": Job(
+            ("apply_tiers",),
+            "Move stored bytes to the tier their data asks for (retired mailboxes' mail goes cold)",
+            schedule="hourly",
+        ),
     },
     setup=("ensureadmin", "restore_descriptors"),
 )

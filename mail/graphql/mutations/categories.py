@@ -111,18 +111,14 @@ async def update_category(info: Info, input: UpdateCategoryInput) -> types.Categ
     return category  # type: ignore[return-value]
 
 
-def _delete(info: Info, id: strawberry.ID, remove_keywords: bool) -> int:
-    category = get_or_404(models.Category, info, id)
-    account_id = category.account_id
-    changes.delete_category(category, remove_keywords, info.context.request.user)
-    return account_id
+def _delete(info: Info, id: strawberry.ID, remove_keywords: bool) -> None:
+    changes.trash_category(get_or_404(models.Category, info, id), remove_keywords)
 
 
 @translated
 async def delete_category(
     info: Info, id: strawberry.ID, remove_keywords: bool = False
 ) -> strawberry.ID:
-    """Delete a category. A KEYWORD category's keyword stays on the messages unless `removeKeywords`."""
-    account_id = await database_sync_to_async(_delete)(info, id, remove_keywords)
-    await push_soon(account_id)
+    """Trash a category; `removeKeywords` strips a KEYWORD one's keyword at its purge."""
+    await database_sync_to_async(_delete)(info, id, remove_keywords)
     return id

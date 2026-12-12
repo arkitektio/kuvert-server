@@ -430,22 +430,6 @@
                     "endColumn": 32,
                     "lineCount": 1
                 }
-            },
-            {
-                "code": "reportAttributeAccessIssue",
-                "range": {
-                    "startColumn": 36,
-                    "endColumn": 46,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportAttributeAccessIssue",
-                "range": {
-                    "startColumn": 81,
-                    "endColumn": 83,
-                    "lineCount": 1
-                }
             }
         ],
         "./mail/filters.py": [
@@ -506,14 +490,6 @@
                 "range": {
                     "startColumn": 29,
                     "endColumn": 39,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportAttributeAccessIssue",
-                "range": {
-                    "startColumn": 26,
-                    "endColumn": 36,
                     "lineCount": 1
                 }
             }

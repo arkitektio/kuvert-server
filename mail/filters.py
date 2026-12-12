@@ -10,6 +10,7 @@ from enum import Enum
 import strawberry
 import strawberry_django
 from arkitekt_service.collaborations.filters import SharingFilterMixin
+from arkitekt_service.collaborations.guests import guest_of
 from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.utils import timezone
 from kante.types import Info
@@ -129,6 +130,37 @@ class MailAccountFilter:
         """Only mailboxes the caller linked (true), or only ones shared with them (false)."""
         q = Q(**{f"{prefix}creator": info.context.request.user})
         return q if value else ~q
+
+    @strawberry_django.filter_field
+    def retired(self, value: bool, prefix: str) -> Q:
+        """Only retired mailboxes (false: only ones in use). Without it, retired ones are left out."""
+        return Q(**{f"{prefix}archive__isnull": not value})
+
+
+#: Filters that name mailboxes: retired ones show under them.
+MAILBOX_PINS = ("retired", "ids")
+#: Filters that name a mailbox, folder or conversation: a retired mailbox's mail shows under them.
+MAIL_PINS = (
+    "account",
+    "folder",
+    "thread",
+    "threads",
+    "ids",
+    "task",
+    "category",
+    "in_collaboration",
+)
+
+
+def without_retired(
+    rows: QuerySet, info: Info, filters: object, pins: tuple[str, ...], path: str = ""
+) -> QuerySet:
+    """``rows`` but retired mailboxes' (``path`` leads to the mailbox), unless a filter in ``pins`` is set or a guest reads."""
+    if guest_of(info) is not None or any(
+        getattr(filters, pin, None) not in (None, strawberry.UNSET) for pin in pins
+    ):
+        return rows
+    return rows.filter(**{f"{path}archive__isnull": True})
 
 
 @strawberry_django.filter_type(models.MailFolder)
@@ -420,7 +452,9 @@ class ThreadFilter(SharingFilterMixin):
         return Q(
             **{
                 f"{prefix}id__in": models.TaskThread.objects.filter(
-                    task_id=value, task__owner=info.context.request.user
+                    task_id=value,
+                    task__owner=info.context.request.user,
+                    task__trash__isnull=True,
                 ).values("thread_id")
             }
         )
@@ -433,6 +467,7 @@ class ThreadFilter(SharingFilterMixin):
                 f"{prefix}id__in": models.TaskThread.objects.filter(
                     task__owner=info.context.request.user,
                     task__status=models.TaskStatus.OPEN,
+                    task__trash__isnull=True,
                 ).values("thread_id")
             }
         )
@@ -565,8 +600,11 @@ class TaskFilter:
 
     @strawberry_django.filter_field
     def no_list(self, value: bool, prefix: str) -> Q:
-        """Only tasks on no list (false: only tasks on some list)."""
-        return Q(**{f"{prefix}list__isnull": value})
+        """Only tasks on no (or a trashed) list; false: the rest."""
+        q = Q(**{f"{prefix}list__isnull": True}) | Q(
+            **{f"{prefix}list__trash__isnull": False}
+        )
+        return q if value else ~q
 
     @strawberry_django.filter_field
     def status(self, value: enums.TaskStatus, prefix: str) -> Q:

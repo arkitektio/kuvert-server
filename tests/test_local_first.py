@@ -11,6 +11,8 @@ from asgiref.sync import sync_to_async
 from django.db import connections
 from django.utils import timezone
 from kante.context import HttpContext
+from koherent.models import Trash
+from koherent.trash import purge
 from pytest_django.fixtures import SettingsWrapper
 
 from mail import models
@@ -427,6 +429,35 @@ async def test_a_local_delete_survives_a_uidvalidity_reset(
 
 CATEGORY = "mutation($input: CreateCategoryInput!) { createCategory(input: $input) { id keyword sync } }"
 CATEGORIZE = "mutation($ids: [ID!]!, $add: [ID!]!) { categorizeMessages(input: {messages: $ids, add: $add}) { id categories { name } } }"
+
+
+async def test_a_trashed_keyword_category_reaches_the_server_only_when_purged(
+    box: Data, aexecute: AExecute
+) -> None:
+    work = (
+        await aexecute(
+            CATEGORY,
+            {"input": {"account": box["id"], "name": "Work", "sync": "KEYWORD"}},
+        )
+    ).data["createCategory"]
+    one = box["messages"]["One"]
+    await aexecute(CATEGORIZE, {"ids": [one], "add": [work["id"]]})
+    await aexecute(
+        "mutation($id: ID!) { deleteCategory(id: $id, removeKeywords: true) }",
+        {"id": work["id"]},
+    )
+    message = await models.Message.objects.aget(id=one)
+    assert message.category_ids == [] and "$Work" in message.flags
+    gone = await models.MailChange.objects.filter(
+        account_id=box["id"], remove__contains=["$Work"]
+    ).aexists()
+    assert not gone  # trashed: nothing for the server yet
+
+    trash = await Trash.objects.aget(root_id=work["id"])
+    await sync_to_async(purge)(trash)
+    assert await models.MailChange.objects.filter(
+        account_id=box["id"], remove__contains=["$Work"]
+    ).aexists()
 
 
 async def test_categories_local_and_as_keywords(

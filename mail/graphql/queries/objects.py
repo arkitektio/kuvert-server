@@ -5,6 +5,7 @@ import strawberry_django
 from kante.types import Info
 
 from mail import enums, filters, models, presets, types
+from mail import filters as filters_module
 from mail.graphql.utils import get_or_404
 from mail.scoping import for_org
 
@@ -29,7 +30,13 @@ __all__ = [
 
 def threads_count(info: Info, filters: filters.ThreadFilter | None = None) -> int:
     """How many conversations match (the same filters as `threads`), e.g. for a list header."""
-    rows = for_org(models.Thread, info)
+    rows = filters_module.without_retired(
+        for_org(models.Thread, info),
+        info,
+        filters,
+        filters_module.MAIL_PINS,
+        "account__",
+    )
     if filters is not None:
         rows = strawberry_django.filters.apply(filters, rows, info)
     return rows.count()
@@ -37,7 +44,13 @@ def threads_count(info: Info, filters: filters.ThreadFilter | None = None) -> in
 
 def messages_count(info: Info, filters: filters.MessageFilter | None = None) -> int:
     """How many messages match (the same filters as `messages`)."""
-    rows = for_org(models.Message, info).filter(deleted_at=None)
+    rows = filters_module.without_retired(
+        for_org(models.Message, info).filter(deleted_at=None),
+        info,
+        filters,
+        filters_module.MAIL_PINS,
+        "account__",
+    )
     if filters is not None:
         rows = strawberry_django.filters.apply(filters, rows, info)
     return rows.count()

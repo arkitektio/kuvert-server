@@ -35,6 +35,7 @@ def _active_accounts(organization: str) -> list[int]:
     rows = models.MailAccount.objects.filter(
         organization__identifier=organization,
         status=models.MailAccountStatus.ACTIVE,
+        archive__isnull=True,
         mail_provider__enabled=True,
         mail_provider__capabilities__contains=[
             models.ProviderCapability.SCHEDULED_SYNC.value
@@ -71,6 +72,7 @@ def _due_accounts(organization: str) -> list[int]:
         state=models.MailChangeState.PENDING,
         push_after__lte=timezone.now(),
         account__status=models.MailAccountStatus.ACTIVE,
+        account__archive__isnull=True,
         account__mail_provider__enabled=True,
     )
     return sorted(set(due.values_list("account_id", flat=True)))

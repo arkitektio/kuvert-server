@@ -13,8 +13,13 @@ after a grace period.
 import logging
 from datetime import timedelta
 
-from arkitekt_datalayer.datalayer import get_current_datalayer, is_configured
+from arkitekt_datalayer.datalayer import (
+    get_current_datalayer,
+    is_configured,
+    load_config,
+)
 from arkitekt_datalayer.models import BigFileStore
+from arkitekt_datalayer.tiers import StorageTier
 from django.db.models import Q
 from django.utils import timezone
 
@@ -60,6 +65,23 @@ def orphan(store_ids: list[int]) -> None:
         BigFileStore.objects.filter(id__in=ids, orphaned_at__isnull=True).update(
             orphaned_at=timezone.now()
         )
+
+
+def set_tier(stores: Q, tier: str) -> int:
+    """``BigFileStore.set_tier`` for many stores at once: a move with nothing to do lands now, others wait for ``apply_tiers``."""
+    placements = load_config().tiers
+    target = placements.of(tier)
+    rows = BigFileStore.objects.filter(stores)
+    count = rows.update(tier=tier)
+    if target is not None:
+        same = [
+            t
+            for t in StorageTier.values
+            if (p := placements.of(t)) and p.storage_class == target.storage_class
+        ]
+        rows = rows.filter(placed_tier__in=same)
+    rows.update(placed_tier=tier, tiered_at=timezone.now())
+    return count
 
 
 def _referenced() -> Q:

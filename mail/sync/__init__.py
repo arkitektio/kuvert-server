@@ -185,7 +185,7 @@ def push_now(account_id: int) -> SyncResult | None:
     from mail import push
 
     account = models.MailAccount.objects.filter(
-        id=account_id, status=models.MailAccountStatus.ACTIVE
+        id=account_id, status=models.MailAccountStatus.ACTIVE, archive__isnull=True
     ).first()
     if account is None or not push.has_due(account_id) or not claim(account_id):
         return None

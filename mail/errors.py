@@ -11,6 +11,8 @@ import smtplib
 import ssl
 from datetime import datetime
 
+from koherent.archive import ArchivedError
+
 from mail.models import MailErrorCode
 
 
@@ -63,6 +65,8 @@ def code_for(error: BaseException) -> MailErrorCode | None:
 
     if isinstance(error, MailError):
         return error.code
+    if isinstance(error, ArchivedError):  # a retired mailbox is read-only
+        return MailErrorCode.MAILBOX_INACTIVE
     if isinstance(error, AuthFailed):
         return MailErrorCode.AUTH_FAILED
     if isinstance(error, HostNotAllowed):

@@ -23,8 +23,10 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from kante.context import User
+from koherent.models import Trash
+from koherent.trash import trash
 
-from mail import models, overlay, threads
+from mail import accounts, models, overlay, threads
 from mail.errors import MailError, unsupported
 
 #: Flags every IMAP mailbox pushes, whatever its settings: the server needs them to be useful.
@@ -180,6 +182,7 @@ def set_flags(
     user: User | None = None,
 ) -> list[models.Message]:
     """Set and clear flags of messages of one mailbox, here at once; queue or pin them (see the module docstring)."""
+    accounts.ensure_writable(account)
     ops = [(flag, True) for flag in add] + [(flag, False) for flag in remove]
     with transaction.atomic():
         rows = _lock(account, [m.id for m in messages])
@@ -213,6 +216,7 @@ def move(
     policy: str = "push_moves",
 ) -> list[models.Message]:
     """Move messages to another folder of their mailbox, here at once; the move is queued. Rows keep their ids."""
+    accounts.ensure_writable(account)
     if account.protocol != models.Protocol.IMAP:
         raise unsupported("move messages between folders")
     if destination.account_id != account.id:
@@ -304,6 +308,7 @@ def delete(
     user: User | None = None,
 ) -> int:
     """Delete messages here at once: into Trash (a queued move), or for good (a queued expunge)."""
+    accounts.ensure_writable(account)
     if account.protocol == models.Protocol.POP3 or not account.push_deletes:
         with transaction.atomic():
             rows = _lock(account, [m.id for m in messages])
@@ -384,6 +389,7 @@ def undo(
     account: models.MailAccount, changes: list[models.MailChange]
 ) -> list[models.Message]:
     """Take back queued changes that were not pushed yet (still in their undo window, or FAILED); returns the messages as they are now."""
+    accounts.ensure_writable(account)
     now = timezone.now()
     rows: dict[int, models.Message] = {}
     folders: set[int] = set()
@@ -423,6 +429,7 @@ def revert_to_server(
     account: models.MailAccount, messages: list[models.Message]
 ) -> list[models.Message]:
     """Drop what was changed here on these messages and not pushed: pins, queued flag changes, local-only deletes."""
+    accounts.ensure_writable(account)
     ids = [m.id for m in messages]
     with transaction.atomic():
         rows = list(
@@ -453,6 +460,7 @@ def apply_policy(
     account: models.MailAccount, before: dict[str, bool], user: User | None = None
 ) -> None:
     """After ``push_*`` settings changed: pins of a flag now pushed are queued, queued changes of a flag now kept local are pinned."""
+    accounts.ensure_writable(account)
     toggles = (*TOGGLES.values(), KEYWORD_TOGGLE)
     turned_on = {t for t in toggles if not before[t] and getattr(account, t)}
     turned_off = {t for t in toggles if before[t] and not getattr(account, t)}
@@ -534,7 +542,8 @@ def keyword_for(account: models.MailAccount, name: str) -> str:
     )
     taken = {
         k.lower()
-        for k in models.Category.objects.filter(account=account).values_list(
+        # Trashed ones too: a restore must find its keyword free.
+        for k in models.Category.all_objects.filter(account=account).values_list(
             "keyword", flat=True
         )
     }
@@ -571,6 +580,7 @@ def categorize(
     user: User | None = None,
 ) -> list[models.Message]:
     """Put messages into categories and take them out: every copy of each message, here at once."""
+    accounts.ensure_writable(account)
     if any(c.account_id != account.id for c in [*add, *remove]):
         raise MailError(
             "Categories belong to one mailbox; use that mailbox's.",
@@ -619,6 +629,7 @@ def create_category(
     keyword: str | None = None,
 ) -> models.Category:
     """A new category; a KEYWORD one already holds the messages that carry its keyword."""
+    accounts.ensure_writable(account)
     with transaction.atomic():
         category = models.Category.objects.create(
             account=account,
@@ -642,6 +653,7 @@ def update_category(
     user: User | None = None,
 ) -> models.Category:
     """Rename, recolor, re-key or move a category between LOCAL and KEYWORD, keeping its messages."""
+    accounts.ensure_writable(category.account)
     account = category.account
     with transaction.atomic():
         members_by_keyword = (
@@ -699,19 +711,38 @@ def update_category(
     return category
 
 
-def delete_category(
-    category: models.Category, remove_keywords: bool = False, user: User | None = None
-) -> None:
-    """Delete a category; a KEYWORD one's keyword stays on the messages unless ``remove_keywords``."""
+def trash_category(category: models.Category, remove_keywords: bool = False) -> Trash:
+    """Trash a category: it leaves its messages here at once; the server is touched only at its purge.
+
+    A KEYWORD category's keyword stays on the messages, so a restore finds them again; its purge
+    strips the keyword (:func:`purge_category`) if ``remove_keywords``.
+    """
+    accounts.ensure_writable(category.account)
     with transaction.atomic():
-        if category.sync == models.CategorySync.KEYWORD and remove_keywords:
-            members = _keyword_members(category)
-            if members:
-                set_flags(category.account, members, [], [category.keyword], user)
-        rows = list(
-            models.Message.objects.filter(
-                account_id=category.account_id, category_ids__contains=[category.id]
-            )
-        )
-        category.delete()
-        overlay.materialize(rows)
+        if category.purge_removes_keywords != remove_keywords:
+            category.purge_removes_keywords = remove_keywords
+            category.save(update_fields=["purge_removes_keywords"])
+        found = trash(category)
+        overlay.materialize_category(category)
+    return found
+
+
+def purge_category(category: models.Category) -> None:
+    """The purge of a trashed category (``koherent.trash.register_purger``).
+
+    Strips a KEYWORD category's keyword from the messages when it was asked for, unless a live
+    category of the mailbox holds the keyword by now or the mailbox is retired (never pushed).
+    """
+    account = category.account
+    if (
+        category.sync == models.CategorySync.KEYWORD
+        and category.purge_removes_keywords
+        and account.archive_id is None  # type: ignore[attr-defined]
+        and not models.Category.objects.filter(
+            account=account, keyword__iexact=category.keyword
+        ).exists()
+    ):
+        members = _keyword_members(category)
+        if members:
+            set_flags(account, members, [], [category.keyword])
+    category.delete()

@@ -26,11 +26,12 @@ class Command(BaseCommand):
         rotated = 0
         with transaction.atomic():
             for model, fields in FIELDS.items():
-                for row in model.objects.select_for_update().only("id", *fields):
-                    for field in fields:
-                        value = getattr(row, field)
-                        if value:
-                            setattr(row, field, crypto.rotate(value))
-                    row.save(update_fields=list(fields))
+                # Trashed and retired rows too, by update: a retired mailbox refuses save().
+                rows = model._base_manager.select_for_update().only("id", *fields)
+                for row in rows:
+                    values = {f: getattr(row, f) for f in fields}
+                    rows.filter(pk=row.pk).update(
+                        **{f: crypto.rotate(v) if v else v for f, v in values.items()}
+                    )
                     rotated += 1
         self.stdout.write(self.style.SUCCESS(f"Re-encrypted {rotated} rows."))

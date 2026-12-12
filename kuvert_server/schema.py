@@ -42,14 +42,18 @@ from authentikate.strawberry.extension import AuthentikateExtension
 from django.db.models import Model
 from kante.types import Info
 from koherent.strawberry.extension import KoherentExtension
+from koherent.strawberry.trash import make_purge, make_restore
 from strawberry.schema.config import StrawberryConfig
+from strawberry_django.fields.field import StrawberryDjangoField
 from strawberry_django.optimizer import DjangoOptimizerExtension
 
 from kuvert_server.contract import ADMIN, EDITOR
 from kuvert_server.logs import QuietErrorsSchema
 from kuvert_server.service import service as kuvert_service
-from mail import models, types
+from mail import models, retention, types
+from mail.filters import MAIL_PINS, MAILBOX_PINS, without_retired
 from mail.graphql import mutations, queries, subscriptions
+from mail.graphql.errors import translated
 from mail.scoping import for_org
 
 #: What a member may put in a collaboration, each read as they see it (their mailboxes' mail
@@ -97,12 +101,29 @@ def upload_mutation(**kwargs: Any) -> Any:  # noqa: ANN401 -- as strawberry_djan
     )
 
 
-def admin_mutation(**kwargs: Any) -> Any:  # noqa: ANN401 -- as strawberry_django.mutation: the value of `x: T = admin_mutation()`
-    """A mutation only kuvert's admins may run: an app needs ``kuvert_providers`` for it."""
+def admin_mutation(scope: str = "kuvert_providers", **kwargs: Any) -> Any:  # noqa: ANN401 -- as strawberry_django.mutation: the value of `x: T = admin_mutation()`
+    """A mutation only kuvert's admins may run: an app needs ``scope`` for it."""
     return strawberry_django.mutation(
-        extensions=[AuthExtension(scopes=["kuvert_providers"], any_role_of=[ADMIN])],
-        **kwargs,
+        extensions=[AuthExtension(scopes=[scope], any_role_of=[ADMIN])], **kwargs
     )
+
+
+class InUseMailboxes(StrawberryDjangoField):
+    """A mailbox list leaving retired ones out, unless its filters name them."""
+
+    def get_queryset(self, queryset: Any, info: Info, **kwargs: Any) -> Any:  # noqa: ANN401
+        queryset = without_retired(queryset, info, kwargs.get("filters"), MAILBOX_PINS)
+        return super().get_queryset(queryset, info, **kwargs)
+
+
+class InUseMail(StrawberryDjangoField):
+    """A list of mail leaving retired mailboxes' out, unless its filters name a mailbox, folder or conversation."""
+
+    def get_queryset(self, queryset: Any, info: Info, **kwargs: Any) -> Any:  # noqa: ANN401
+        queryset = without_retired(
+            queryset, info, kwargs.get("filters"), MAIL_PINS, "account__"
+        )
+        return super().get_queryset(queryset, info, **kwargs)
 
 
 def subscription(**kwargs: Any) -> Any:  # noqa: ANN401 -- as strawberry.subscription: the value of `x: T = subscription()`
@@ -141,7 +162,8 @@ class Query:
         description="The kinds of provider this server can run, each with its capabilities.",
     )
     mail_accounts: list[types.MailAccount] = field(
-        description="The mailboxes the caller sees: their own, shared with them, and the organization's."
+        field_cls=InUseMailboxes,
+        description="The mailboxes the caller sees: their own, shared with them, and the organization's. Retired ones only when the filters ask (`retired`, `ids`).",
     )
     mail_account: types.MailAccount = field(
         resolver=queries.mail_account, description="A mailbox by id."
@@ -153,13 +175,15 @@ class Query:
         resolver=queries.mail_folder, description="A folder by id."
     )
     messages: list[types.Message] = field(
-        description="Messages of the visible mailboxes (paginated, filterable — `search` also matches by meaning — and orderable)."
+        field_cls=InUseMail,
+        description="Messages of the visible mailboxes (paginated, filterable — `search` also matches by meaning — and orderable). A retired mailbox's only when the filters name it, a folder or a conversation.",
     )
     message: types.Message = field(
         resolver=queries.message, description="A message by id."
     )
     threads: list[types.Thread] = field(
-        description="Conversations of the visible mailboxes (paginated, filterable, orderable)."
+        field_cls=InUseMail,
+        description="Conversations of the visible mailboxes (paginated, filterable, orderable). A retired mailbox's only when the filters name it, a folder or a conversation.",
     )
     thread: types.Thread = field(
         resolver=queries.thread, description="A conversation by id."
@@ -206,6 +230,10 @@ class Query:
     mail_presets: list[types.MailPreset] = field(
         resolver=queries.mail_presets,
         description="Server settings of well-known providers (the one for `address`, when given).",
+    )
+    trash: list[types.Trash] = field(
+        resolver=retention.visible_trash,
+        description="Categories, task lists, tasks and (admins) providers in the trash that the caller may restore, newest first.",
     )
     auth_session: types.AuthSession = field(
         resolver=mutations.auth_session, description="Where a login is. No side effect."
@@ -268,7 +296,7 @@ class Mutation:
     )
     delete_provider = admin_mutation(
         resolver=mutations.delete_provider,
-        description="Admins: remove a provider no mailbox goes through.",
+        description="Admins: trash a provider no mailbox goes through.",
     )
     # Mailboxes
     create_mail_account = mutation(
@@ -290,6 +318,16 @@ class Mutation:
         scope="kuvert_mailboxes",
         resolver=mutations.delete_mail_account,
         description="Unlink a mailbox (owner only). Mail on the server is untouched.",
+    )
+    retire_mail_account = mutation(
+        scope="kuvert_mailboxes",
+        resolver=mutations.retire_mail_account,
+        description="Retire a mailbox no longer used (owner only): read-only, out of lists, never synced. Not the mail Archive folder.",
+    )
+    reinstate_mail_account = mutation(
+        scope="kuvert_mailboxes",
+        resolver=mutations.reinstate_mail_account,
+        description="Bring a retired mailbox back into use (owner only).",
     )
     share_mail_account = mutation(
         scope="kuvert_mailboxes",
@@ -378,7 +416,8 @@ class Mutation:
         resolver=mutations.update_category, description="Change a category."
     )
     delete_category = mutation(
-        resolver=mutations.delete_category, description="Delete a category."
+        resolver=mutations.delete_category,
+        description="Trash a category.",
     )
     # Tasks (personal; an app sorts conversations into them with upsertTask)
     create_task_list = mutation(
@@ -390,7 +429,7 @@ class Mutation:
     )
     delete_task_list = mutation(
         resolver=mutations.delete_task_list,
-        description="Delete a task list; its tasks stay, on no list.",
+        description="Trash a task list; its tasks show on no list.",
     )
     create_task = mutation(
         resolver=mutations.create_task,
@@ -401,7 +440,20 @@ class Mutation:
         description="Create or update the caller's task with this externalKey, and add conversations to it.",
     )
     update_task = mutation(resolver=mutations.update_task, description="Change a task.")
-    delete_task = mutation(resolver=mutations.delete_task, description="Delete a task.")
+    delete_task = mutation(
+        resolver=mutations.delete_task,
+        description="Trash a task.",
+    )
+    # Trash
+    restore_trash = mutation(
+        resolver=translated(make_restore(retention.may_restore)),
+        description="Bring back what was trashed together; who may delete it may restore it.",
+    )
+    purge_trash = admin_mutation(
+        scope="kuvert_write",
+        resolver=translated(make_purge(lambda info, found: None)),
+        description="Admins: delete what was trashed for good (a KEYWORD category's keyword leaves the server if its trashing asked).",
+    )
     set_task_status = mutation(
         resolver=mutations.set_task_status,
         description="Mark tasks OPEN, DONE or DISMISSED.",

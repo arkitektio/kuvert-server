@@ -15,6 +15,7 @@ from django.db.models import Max, QuerySet
 from django.utils import timezone
 from kante.errors import ValidationError
 from kante.types import Info
+from koherent.trash import trash
 
 from mail import enums, models, types
 from mail.graphql.errors import translated
@@ -252,8 +253,8 @@ def update_task_list(info: Info, input: UpdateTaskListInput) -> types.TaskList:
 
 @translated
 def delete_task_list(info: Info, id: strawberry.ID) -> strawberry.ID:
-    """Delete a list; its tasks stay, on no list."""
-    get_or_404(models.TaskList, info, id).delete()
+    """Trash a list; its tasks show on no list."""
+    trash(get_or_404(models.TaskList, info, id))
     return id
 
 
@@ -354,8 +355,8 @@ def update_task(info: Info, input: UpdateTaskInput) -> types.Task:
 
 @translated
 def delete_task(info: Info, id: strawberry.ID) -> strawberry.ID:
-    """Delete a task (its conversations stay where they are)."""
-    get_or_404(models.Task, info, id).delete()
+    """Trash a task (its conversations stay where they are)."""
+    trash(get_or_404(models.Task, info, id))
     return id
 
 

@@ -6,9 +6,11 @@ from channels.db import database_sync_to_async
 from django.db import transaction
 from kante.errors import ValidationError
 from kante.types import Info
+from koherent.archive import archive, unarchive
 
 from mail import changes, crypto, enums, models, presets, providers, storage, types
 from mail.accounts import (
+    ensure_writable,
     incoming_credentials,
     incoming_endpoint,
     smtp_credentials,
@@ -35,6 +37,8 @@ __all__ = [
     "share_mail_account",
     "update_mail_folder",
     "sync_mail_account",
+    "retire_mail_account",
+    "reinstate_mail_account",
 ]
 
 
@@ -319,6 +323,7 @@ async def update_mail_account(
         pk=(await aget_or_404(models.MailAccount, info, input.id)).pk
     )
     require_owner(account, info)
+    ensure_writable(account)
     if (
         input.incoming is not strawberry.UNSET or input.smtp is not strawberry.UNSET
     ) and _fixed_servers(account):
@@ -402,6 +407,7 @@ async def update_mail_account(
 async def test_mail_account(info: Info, id: strawberry.ID) -> types.MailAccount:
     """Log in to the mailbox's servers now. A failure is recorded (`lastError`) and raised; success clears it."""
     account = await aget_or_404(models.MailAccount, info, id)
+    ensure_writable(account)
     try:
         capabilities = await in_worker(_test_login, account)
     except Exception as error:
@@ -472,6 +478,7 @@ async def share_mail_account(
 def update_mail_folder(info: Info, input: UpdateMailFolderInput) -> types.MailFolder:
     """Turn syncing a folder on or off."""
     folder = get_or_404(models.MailFolder, info, input.id)
+    ensure_writable(folder.account)
     folder.sync_enabled = input.sync_enabled
     folder.save(update_fields=["sync_enabled"])
     return folder  # type: ignore[return-value]
@@ -501,3 +508,27 @@ async def sync_mail_account(
         folders=result.folders,
         more=result.more,
     )
+
+
+@translated
+def retire_mail_account(
+    info: Info, id: strawberry.ID, reason: str = ""
+) -> types.MailAccount:
+    """Retire a mailbox (owner only): read-only, out of lists, never synced; its stored mail goes cold."""
+    account = get_or_404(models.MailAccount, info, id)
+    require_owner(account, info)
+    archive(account, reason=reason)
+    account.refresh_from_db()
+    return account  # type: ignore[return-value]
+
+
+@translated
+def reinstate_mail_account(info: Info, id: strawberry.ID) -> types.MailAccount:
+    """Reinstate a retired mailbox (owner only): back in lists and synced, its stored mail hot again."""
+    account = get_or_404(models.MailAccount, info, id)
+    require_owner(account, info)
+    if account.archive is None:  # type: ignore[attr-defined]
+        raise ValidationError("This mailbox is not retired.")
+    unarchive(account.archive)  # type: ignore[attr-defined]
+    account.refresh_from_db()
+    return account  # type: ignore[return-value]

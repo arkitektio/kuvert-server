@@ -22,11 +22,13 @@ from mail.types._shared import (
     build_prescoped_queryset,
     resolve_descriptors,
 )
-from mail.types.auth import Organization, User
+from mail.types.auth import Organization, Retirement, Trash, User
 
 __all__ = [
     "OrgScoped",
     "Organization",
+    "Retirement",
+    "Trash",
     "User",
     "Address",
     "ServerSettings",
@@ -256,6 +258,10 @@ class MailAccount(OrgScoped):
     id: strawberry.ID
     name: str
     email_address: str
+    retirement: Retirement | None = strawberry_django.field(
+        field_name="archive",
+        description="Set while the mailbox is retired (read-only, never synced); null while in use.",
+    )
     display_name: str
     provider: enums.Provider
     mail_provider: MailProvider | None = strawberry_django.field(
@@ -1104,10 +1110,18 @@ class Task(OrgScoped):
     snoozed_until: datetime.datetime | None
     position: float
     external_key: str | None
-    list: TaskList | None
     completed_at: datetime.datetime | None
     created_at: datetime.datetime
     updated_at: datetime.datetime
+
+    @strawberry_django.field(
+        name="list",
+        select_related=["list"],
+        description="The list the task is on; null: none, or one in the trash.",
+    )
+    def on_list(self) -> TaskList | None:
+        row = self.list  # type: ignore[attr-defined]
+        return row if row is not None and row.trash_id is None else None
 
     @strawberry_django.field(description="Whether the task is snoozed right now.")
     def snoozed(self) -> bool:
@@ -1122,15 +1136,15 @@ class Task(OrgScoped):
     @strawberry_django.field(
         description="The task's conversations with who put them there; only those in mailboxes the caller can still see."
     )
-    def links(self, info: Info) -> list[TaskThread]:  # type: ignore[return-value]
-        return list(_visible_links(self, info).select_related("thread", "client"))
+    def links(self, info: Info) -> list[TaskThread]:
+        return list(_visible_links(self, info).select_related("thread", "client"))  # type: ignore[return-value]
 
     @strawberry_django.field(
         description="The task's conversations, newest first; only those in mailboxes the caller can still see."
     )
-    def threads(self, info: Info) -> list[Thread]:  # type: ignore[return-value]
+    def threads(self, info: Info) -> list[Thread]:
         ids = _visible_links(self, info).values("thread_id")
-        return list(
+        return list(  # type: ignore[return-value]
             models.Thread.objects.filter(id__in=ids).order_by(
                 F("last_message_at").desc(nulls_last=True), "-id"
             )

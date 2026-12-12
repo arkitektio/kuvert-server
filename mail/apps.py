@@ -9,4 +9,7 @@ class MailConfig(AppConfig):
 
     def ready(self) -> None:
         import embeddings.checks  # noqa: F401  registers the model/width system checks
-        from mail import scheduled  # noqa: F401  registers the rekuest actions
+        from mail import (
+            retention,  # noqa: F401  registers the purger and koherent receivers
+            scheduled,  # noqa: F401  registers the rekuest actions
+        )

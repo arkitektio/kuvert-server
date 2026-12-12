@@ -38,8 +38,18 @@ def smtp_endpoint(account: models.MailAccount) -> Endpoint:
     return Endpoint(account.smtp_host, account.smtp_port, account.smtp_security)
 
 
+def ensure_writable(account: models.MailAccount) -> None:
+    """Raise MAILBOX_INACTIVE for a retired mailbox: its mail is read-only."""
+    if account.archive_id is not None:  # type: ignore[attr-defined]
+        raise MailError(
+            "This mailbox is retired: reinstate it to change its mail.",
+            models.MailErrorCode.MAILBOX_INACTIVE,
+        )
+
+
 def ensure_active(account: models.MailAccount) -> None:
     """Raise MAILBOX_INACTIVE unless the mailbox is ACTIVE."""
+    ensure_writable(account)
     if account.status != models.MailAccountStatus.ACTIVE:
         raise MailError(
             f"This mailbox is {account.status.lower().replace('_', ' ')}.",
