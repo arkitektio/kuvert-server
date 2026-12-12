@@ -50,7 +50,6 @@ INSTALLED_APPS = [
     "kante",
     "channels",
     "django_probes",
-    "polymorphic",
     "arkitekt_datalayer",
     "mail",
     "health_check",  # required for health checks
