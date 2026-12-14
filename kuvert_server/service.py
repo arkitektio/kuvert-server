@@ -138,6 +138,7 @@ anchor = service.structure(
     models.Anchor,
     "@kuvert/anchor",
     describe=lambda anchor: {"@kuvert/anchor_kind": anchor.kind},
+    created_under=_never_shared,
 )
 
 

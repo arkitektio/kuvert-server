@@ -1557,7 +1557,7 @@ class Anchor(Described):
     )
     created_at = models.DateTimeField(auto_now_add=True, help_text="When.")
 
-    class Meta:
+    class Meta(Described.Meta):
         ordering = ["id"]
         indexes = [
             models.Index(fields=["account", "message_key"], name="mail_anchor_key"),
