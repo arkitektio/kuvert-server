@@ -141,6 +141,18 @@ HOSTS = Hosts(
                 ),
             ],
         ),
+        Structure(
+            identifier="@kuvert/anchor",
+            label="Email Anchor",
+            description="A span of an email's text an app marked as something to act on (an address, a date, a person), with the params an action is handed for it.",
+            descriptors=[
+                Descriptor(
+                    key="@kuvert/anchor_kind",
+                    type="STRING",
+                    description="What the span is, e.g. address, date or person: what an action asks for",
+                ),
+            ],
+        ),
     ],
     signals=[
         Signal(
@@ -253,7 +265,7 @@ contract = Contract(
         ),
         "restore_descriptors": Job(
             ("restore_descriptors",),
-            "Store the descriptors of every provider, message, conversation and sent mail that misses one (--all: of every row)",
+            "Store the descriptors of every provider, message, conversation, sent mail and anchor that misses one (--all: of every row)",
         ),
         "purge_trash": Job(
             ("purge_trash",),

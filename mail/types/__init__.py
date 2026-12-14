@@ -56,6 +56,7 @@ __all__ = [
     "TaskList",
     "Task",
     "TaskThread",
+    "Anchor",
 ]
 
 
@@ -541,6 +542,17 @@ class Message(OrgScoped):
         ):
             return enums.SyncState.LOCAL
         return enums.SyncState.SYNCED
+
+    @strawberry_django.field(
+        description="The spans of the text apps marked as something to act on."
+    )
+    def anchors(self) -> list["Anchor"]:
+        return list(
+            models.Anchor.objects.filter(
+                account_id=self.account_id,  # type: ignore[attr-defined]
+                message_key=self.message_key,  # type: ignore[attr-defined]
+            ).select_related("client")
+        )  # type: ignore[return-value]
 
     @strawberry_django.field(description="The sender.")
     def sender(self) -> Address:
@@ -1175,5 +1187,54 @@ class Task(OrgScoped):
         return (
             models.Message.objects.filter(thread_id__in=ids)
             .order_by(F("date").desc(nulls_last=True), "-id")
+            .first()
+        )  # type: ignore[return-value]
+
+
+@kante.django_type(
+    models.Anchor,
+    pagination=True,
+    filters=filters.AnchorFilter,
+    description="A span of a message's text an app marked as something to act on (an address, a date), with the params (`value`) an action is handed for it. Found again in the text by its quote: `exact`, with `prefix` and `suffix` around it.",
+)
+class Anchor(OrgScoped):
+    id: strawberry.ID
+    account: MailAccount
+    kind: str = strawberry_django.field(
+        description="What the span is (address, date, person…)."
+    )
+    label: str
+    exact: str = strawberry_django.field(description="The quoted text.")
+    prefix: str = strawberry_django.field(description="The text just before it.")
+    suffix: str = strawberry_django.field(description="The text just after it.")
+    value: JSON = strawberry_django.field(
+        description="The params an action is handed with it."
+    )
+    confidence: float | None
+    created_at: datetime.datetime
+    descriptors: JSON = kante.django_field(
+        resolver=resolve_descriptors,
+        only=["stored_descriptors"],
+        description=DESCRIPTORS_DESCRIPTION,
+    )
+
+    @strawberry_django.field(
+        description="The client id of the app that set it, if one did."
+    )
+    def app_client_id(self) -> str | None:
+        return self.client.client_id if self.client_id else None  # type: ignore[attr-defined]
+
+    @strawberry_django.field(
+        description="The message it is in: the newest copy the caller sees, null when none is left."
+    )
+    def message(self, info: Info) -> Message | None:
+        return (
+            build_prescoped_queryset(info, models.Message.objects.all())
+            .filter(
+                account_id=self.account_id,  # type: ignore[attr-defined]
+                message_key=self.message_key,  # type: ignore[attr-defined]
+                deleted_at=None,
+            )
+            .order_by("-id")
             .first()
         )  # type: ignore[return-value]

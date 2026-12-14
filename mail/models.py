@@ -1502,3 +1502,71 @@ class TaskThread(models.Model):
                 fields=["task", "thread"], name="mail_taskthread_unique"
             )
         ]
+
+
+class Anchor(Described):
+    """A span of a message's text an app marked as something to act on (an address, a date), with its params.
+
+    Kept under the message key, as categories are, so moves and copies keep it. Found again by
+    its quote (``exact`` with some ``prefix`` and ``suffix``), never by offsets: the text and the
+    HTML of a mail differ in whitespace.
+    """
+
+    account = models.ForeignKey(
+        MailAccount,
+        on_delete=models.CASCADE,
+        related_name="anchors",
+        help_text="The mailbox.",
+    )
+    message_key = models.CharField(max_length=998, help_text="The message's key.")
+    kind = models.CharField(
+        max_length=50,
+        help_text="What the span is (address, date, person…): what actions match on.",
+    )
+    label = models.CharField(
+        max_length=200, blank=True, default="", help_text="How to show it."
+    )
+    exact = models.TextField(help_text="The quoted text.")
+    prefix = models.CharField(
+        max_length=200, blank=True, default="", help_text="The text just before it."
+    )
+    suffix = models.CharField(
+        max_length=200, blank=True, default="", help_text="The text just after it."
+    )
+    value = models.JSONField(
+        default=dict, blank=True, help_text="The params an action is handed with it."
+    )
+    confidence = models.FloatField(
+        null=True, blank=True, help_text="The app's confidence (0–1)."
+    )
+    client = models.ForeignKey(
+        Client,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="The app that set it, if one did.",
+    )
+    created_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="Who set it.",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, help_text="When.")
+
+    class Meta:
+        ordering = ["id"]
+        indexes = [
+            models.Index(fields=["account", "message_key"], name="mail_anchor_key"),
+            GinIndex(
+                fields=["stored_descriptors"],
+                name="mail_anchor_desc_gin",
+                opclasses=["jsonb_path_ops"],
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.kind}: {self.exact[:40]!r}"

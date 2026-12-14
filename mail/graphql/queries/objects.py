@@ -25,6 +25,7 @@ __all__ = [
     "task_list",
     "tasks_count",
     "category",
+    "anchor",
 ]
 
 
@@ -93,6 +94,10 @@ def thread(info: Info, id: strawberry.ID) -> types.Thread:
 
 def category(info: Info, id: strawberry.ID) -> types.Category:
     return get_or_404(models.Category, info, id)  # type: ignore[return-value]
+
+
+def anchor(info: Info, id: strawberry.ID) -> types.Anchor:
+    return get_or_404(models.Anchor, info, id)  # type: ignore[return-value]
 
 
 def outgoing_message(info: Info, id: strawberry.ID) -> types.OutgoingMessage:

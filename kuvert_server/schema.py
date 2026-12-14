@@ -214,6 +214,12 @@ class Query:
     category: types.Category = field(
         resolver=queries.category, description="A category by id."
     )
+    anchors: list[types.Anchor] = field(
+        description="Anchors in the messages of the visible mailboxes (filter by `message`, `kind`, a port's `requires`)."
+    )
+    anchor: types.Anchor = field(
+        resolver=queries.anchor, description="An anchor by id."
+    )
     mail_changes: list[types.MailChange] = field(
         description="Changes made here that have not reached the server yet (pending or failed), oldest first."
     )
@@ -406,6 +412,14 @@ class Mutation:
     push_all_mail_changes = mutation(
         resolver=mutations.push_all_mail_changes,
         description="Push the due changes of several mailboxes now: these, or every visible one with pending changes.",
+    )
+    # Anchors (spans of a message's text apps mark as something to act on)
+    set_anchors = mutation(
+        resolver=mutations.set_anchors,
+        description="Put anchors on a message, replacing the ones the calling app put there before. Each quotes the message's text.",
+    )
+    delete_anchor = mutation(
+        resolver=mutations.delete_anchor, description="Remove an anchor."
     )
     # Categories (per mailbox, shared)
     create_category = mutation(

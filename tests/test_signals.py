@@ -100,8 +100,8 @@ def test_the_manifest_declares_every_model_signal() -> None:
 
 def test_the_manifest_lists_what_kuvert_hosts_with_its_descriptors() -> None:
     hosted = {s["identifier"]: s for s in service.manifest()["structures"]}
-    # Everything hosted is signalled (mail for team mailboxes only); nothing else is declared.
-    assert set(hosted) == set(EXPECTED)
+    # Everything hosted is signalled (mail for team mailboxes only), but anchors, which are silent.
+    assert set(hosted) == {*EXPECTED, "@kuvert/anchor"}
     assert hosted["@kuvert/outgoingmessage"]["label"] == "Outgoing Email"
     assert hosted["@kuvert/message"]["descriptors"] == [
         {

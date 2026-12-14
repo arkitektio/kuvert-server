@@ -549,6 +549,36 @@ class CategoryFilter:
         return Q(**{f"{prefix}name__icontains": value})
 
 
+@strawberry_django.filter_type(models.Anchor)
+class AnchorFilter:
+    """Filtering options for anchors."""
+
+    @strawberry_django.filter_field
+    def ids(self, value: list[strawberry.ID], prefix: str) -> Q:
+        """Only these anchors."""
+        return _ids(prefix, "id", value)
+
+    @strawberry_django.filter_field
+    def message(self, value: strawberry.ID, prefix: str) -> Q:
+        """Only anchors in this message (any copy of it)."""
+        same = models.Message.objects.filter(
+            id=value,
+            account_id=OuterRef(f"{prefix}account_id"),
+            message_key=OuterRef(f"{prefix}message_key"),
+        )
+        return Q(Exists(same))
+
+    @strawberry_django.filter_field
+    def kind(self, value: str, prefix: str) -> Q:
+        """Only anchors of this kind."""
+        return Q(**{f"{prefix}kind": value})
+
+    @strawberry_django.filter_field
+    def requires(self, value: list[DescriptorConstraintInput], prefix: str) -> Q:
+        """Only anchors satisfying every one of these descriptor constraints: a port's `requires`, handed on unchanged. A key anchors do not declare is refused."""
+        return _requires(models.Anchor, value, prefix)
+
+
 @strawberry_django.filter_type(models.OutgoingMessage)
 class OutgoingMessageFilter(SharingFilterMixin):
     """Filtering options for sent mail."""

@@ -133,6 +133,13 @@ outgoingmessage = service.structure(
     created_under=_sent_by_workflow,
 )
 
+# Silent: an anchor is announced by nothing, and never put in a collaboration.
+anchor = service.structure(
+    models.Anchor,
+    "@kuvert/anchor",
+    describe=lambda anchor: {"@kuvert/anchor_kind": anchor.kind},
+)
+
 
 # --- Signals: what kuvert announces ----------------------------------------------------
 
